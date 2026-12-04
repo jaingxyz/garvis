@@ -1,10 +1,12 @@
-# Garvis memory graph — copy to config/profile.yaml and edit.
+# Garvis memory profile — copy to config/profile.yaml and edit.
 #   cp config/profile.example.yaml config/profile.yaml
-# config/profile.yaml is gitignored (it describes you and the people you correspond with).
+# config/profile.yaml is gitignored (it describes you and the people you know).
 #
-# Garvis loads this into a small knowledge graph (entities + relations) each run and
-# injects a "who's who & your situation" summary into the classifier + prioritizer, so
-# triage understands relationships and what a message really means.
+# Load it into the memory graph (entities + relations) with:
+#   from garvis import Store, load_profile
+#   store = Store("state/garvis.db")
+#   store.sync_profile(load_profile("config/profile.yaml"))   # safe to repeat
+#   print(store.profile_context())
 
 self:
   name: You

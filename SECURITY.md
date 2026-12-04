@@ -12,45 +12,27 @@ You can expect an initial response within ~7 days. Fix timelines depend on sever
 
 In scope:
 
-- Code in `garvis/` that gathers messages, classifies/prioritizes them, runs agentic
-  actions (delete, send, calendar), drives the voice daemon, or talks to the local MCP
-  servers over stdio.
-- Prompt-injection paths: message content is untrusted input that reaches an LLM and can
-  influence classification or proposed actions.
+- Code in `garvis/` (the SQLite memory store and the profile loader).
 - Dependency vulnerabilities flagged by Dependabot or `pip-audit`.
 
 Out of scope:
 
-- Vulnerabilities in the upstream MCP servers (`personal-gmail-mcp`, `personal-outlook-mcp`,
-  `google-messages-app`, `whatsapp-mcp`) — report those on their own repos.
-- Vulnerabilities in Ollama, langchain, or the underlying models — report upstream.
-- Risks inherent to giving an LLM agent access to your mailbox (see threat model).
+- Vulnerabilities in Python, SQLite or PyYAML themselves — report those upstream.
+- Anything about applications that use this library (for example the model or agent that
+  reads the memory text). How you use the stored text is up to the calling application.
 
 ## Threat model notes
 
-- **Your config is personal and gitignored.** `config.yaml` and `config/profile.yaml`
-  hold your real email addresses, the people you correspond with, and local paths. Only the
-  `*.example.yaml` templates are committed. Never commit the real files.
-- **Local data lives outside the repo.** The SQLite store (`state/garvis.db`), digests,
-  and logs contain your message text in plaintext and are gitignored. Protect the host.
-- **Agentic actions are gated.** `dry_run: true` is the default — nothing is deleted until
-  you flip it off and trust the classification. **Email** deletes are soft (Trash,
-  recoverable ~30 days). **WhatsApp** cleanup is the heavier exception: it is
-  *delete-for-me of an entire conversation* and is **not recoverable** like Trash (it never
-  affects the other party and is never delete-for-everyone). It requires a second opt-in
-  beyond `dry_run` (`allow_whatsapp_delete: true`, off by default) and only ever touches
-  `PROMOTION` chats. **SMS** cleanup is a separate opt-in (`allow_sms_delete: true`, off by
-  default): it moves an entire conversation to the Google Messages Trash (recoverable there),
-  and only ever touches unknown numbers / short codes the owner has never replied to —
-  saved contacts and threads with an owner reply are never auto-trashed.
-  Voice send is off by default (`allow_voice_send: false`); enabling it lets spoken input
-  send email outward.
-- **Untrusted content reaches the model.** Message bodies can attempt prompt injection.
-  Deterministic guards (`garvis/guards.py`) protect sensitive categories regardless of how
-  the LLM classifies them, and one-time codes are protected by a time rule. Treat any
-  model-proposed action as advisory, not authoritative.
-- **Edge-only by design.** Garvis runs against a local Ollama model; message content is not
-  sent to a third-party LLM API.
+- **The memory is personal and plaintext.** The SQLite database (default `state/garvis.db`)
+  holds the names, handles and notes you put in it, with no encryption. Protect the host and
+  keep the file out of version control (`state/` and `*.db` are gitignored).
+- **Your profile is personal and gitignored.** `config/profile.yaml` describes you and the
+  people you know. Only `config/profile.example.yaml` is committed. Never commit the real file.
+- **SQL is parameterized.** All values reach SQLite through bound parameters. Inputs are
+  not escaped for display, so treat text read back from the store as untrusted if it came
+  from untrusted sources (for example, before putting it in a prompt).
+- **YAML is loaded safely.** Profiles are read with `yaml.safe_load`.
+- **No network access.** The library makes no network calls.
 
 ## Supported versions
 

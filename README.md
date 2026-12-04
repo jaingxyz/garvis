@@ -1,92 +1,119 @@
 # Garvis
 
-A **local, edge-only** personal triage + chief-of-staff assistant. Garvis sweeps your
-**Gmail**, **Outlook**, **text messages** (Google Messages), and optionally **WhatsApp**
-through local MCP servers, triages everything, cleans out the noise, hands you a prioritized
-briefing — and can talk to you out loud.
+A small, local **memory library**. Garvis keeps durable personal memory in one SQLite file:
 
-Everything runs on your machine: a local **Ollama** model does the judgment, local **MCP
-servers** do the I/O, and (optionally) a local **faster-whisper + `say`** voice daemon
-lets you ask "Garvis, what's open?" Nothing is sent to a third-party LLM.
+- a **memory graph** of the people and organizations in your life: entities (who they are,
+  their role, whether they are a VIP) and relations (`self --spouse_of--> alex`, plus plain
+  facts such as "relocating in June"), and
+- **open loops**: threads or tasks you are tracking (`open`, `waiting`, `snoozed`, `done`),
+  with a *sticky-done* rule so a settled loop is not reopened by one mistaken observation.
 
-## What it does each run
+It uses only the Python standard library, plus PyYAML to read an optional profile file.
+There is no network access, no model, and no background process: you call it from your own
+code.
 
-1. **Gather** new mail/texts (and WhatsApp, if enabled) since the last run.
-2. **Classify** every item — `PROMOTION` / `UPDATE` / `ACTIONABLE` / `PERSONAL` /
-   `WAITING` / `CONCLUDED` / `UNSURE` — governed by your `config/rules.md`. Text threads a
-   deterministic rule already condemns, and those older than `sms_classify_max_age_days`,
-   skip the model: that is what makes a deep text scan (`scan_limits.messages`, which
-   scrolls back through hundreds of threads) affordable.
-3. **Clean up** — soft-delete promotions/updates/concluded **email** (recoverable from Trash
-   ~30 days), guarded by deterministic protection rules so important mail is never touched.
-   WhatsApp cleanup is separate and off by default: only `PROMOTION` chats, only when
-   `allow_whatsapp_delete: true`, and it clears a **whole conversation** (delete-for-me — see
-   Safety). SMS cleanup is also off by default: only when `allow_sms_delete: true`, it moves
-   a whole notification conversation to the Messages Trash — completed delivery alerts, and
-   read threads with no new message in days.
-4. **Prioritize** what's left into a ranked, chief-of-staff briefing.
-5. **Deliver** a dated digest to `digests/` and email a copy to you.
+> **History.** Garvis started as a local email/text triage assistant (Ollama, LangChain,
+> MCP servers, a voice daemon). That assistant is no longer used, so it was removed and the
+> repository now contains only the memory layer. The assistant code is still in the git
+> history before the "memory-only" change if you ever want it back.
 
-It remembers across runs (SQLite): a recoverable deletion audit, **sticky loops** (a
-settled thread can't be silently reopened by a bad run), and a small **memory graph** of
-the people and context in your life that sharpens triage.
+## Install
 
-## Design principle
+```bash
+git clone https://github.com/jaingxyz/garvis.git
+cd garvis
+python3 -m venv .venv && . .venv/bin/activate
+pip install .            # or: pip install -e ".[test,dev]" for development
+python -c "import garvis; print(garvis.__version__)"
+```
 
-**The LLM never drives tool calls.** Python orchestrates MCP calls deterministically; the
-local model only classifies, summarizes, and prioritizes. Deterministic safety guards
-(VIP senders, protected keywords, OTP grace windows) live in code, never in the model.
+Requires Python 3.12 or newer. The only runtime dependency is `pyyaml`.
 
 ## Quick start
 
-```bash
-cp config.example.yaml config.yaml                 # then edit with your values
-cp config/profile.example.yaml config/profile.yaml # optional: the memory graph
-python3 -m venv .venv && . .venv/bin/activate
-pip install -r requirements.txt
-ollama pull qwen2.5:14b                             # local judgment model
+```python
+from garvis import Store, load_profile
 
-python -m garvis.run --check                        # connectivity check
-python -m garvis.run                                # full sweep (DRY-RUN by default)
+store = Store("state/garvis.db")            # created if missing, including the folder
+
+# 1. Load a profile (people, relationships, facts). Safe to repeat.
+store.sync_profile(load_profile("config/profile.yaml"))
+
+# 2. Or build the graph by hand.
+store.upsert_entity("alex@example.com", name="Alex", role="family", vip=True)
+store.upsert_relation("self", "spouse_of", object_handle="alex@example.com")
+store.upsert_relation("self", "fact", object_text="relocating in June")
+
+# 3. Render the graph as a short text block for a prompt.
+print(store.profile_context())
+
+# 4. Track loops.
+store.observe_loop("gmail:thread-42", status="open", title="School form",
+                   who="school@example.com", inbound_at="2026-12-01T09:00:00+00:00")
+store.mark_done("school form")              # fuzzy match on title and counterparty
+print([row["title"] for row in store.open_loops()])
 ```
 
-You also need the local MCP servers it talks to — **personal-gmail**, **personal-outlook**,
-and **google-messages**, plus optional **whatsapp-mcp** — cloned and built, with their
-paths set in `config.yaml` (WhatsApp is off by default; enable it under `mcp_servers`).
+Copy `config/profile.example.yaml` to `config/profile.yaml` to describe yourself and the
+people you know. The real profile and the database (`state/`, `*.db`) are gitignored
+because they contain personal details.
 
-See **[STANDALONE.md](STANDALONE.md)** for the architecture, full setup, the voice daemon,
-and the durable-state / memory-graph design.
+## API
 
-## Safety
+All of it lives on `garvis.Store` (`Store(path)`; `":memory:"` works too). Rows come back
+as `sqlite3.Row`, so you can read columns by name.
 
-- **Dry-run by default** — classifies and writes the digest but deletes nothing until you
-  set `dry_run: false`.
-- **Email is soft-delete only** — Gmail/Outlook removals go to Trash, recoverable for ~30 days.
-- **WhatsApp is the exception** — a WhatsApp cleanup is **delete-for-me of an entire
-  conversation** and is **not recoverable** like Trash (it never affects the other person and
-  is never delete-for-everyone). It needs a second opt-in beyond `dry_run`
-  (`allow_whatsapp_delete: true`), applies only to `PROMOTION` chats, and is off by default.
-- **SMS is opt-in too** — an SMS cleanup moves an **entire conversation** to the Google
-  Messages Trash (recoverable there). It needs `allow_sms_delete: true` and is off by
-  default. Only automated senders are ever eligible: unknown numbers and short codes, plus
-  named threads you list (`sms_notification_senders`) or whose latest text matches one of
-  your `sms_notification_patterns` (e.g. carrier voicemail alerts). A thread with a saved
-  contact name is otherwise never auto-trashed. Among eligible threads:
-  - a **completed** delivery/service alert (`sms_completed_patterns`, e.g. "delivered",
-    "repair is complete") goes at once — in-flight updates like "out for delivery" do not;
-  - a thread you have **read** with no new message in `sms_read_stale_days` goes, even if
-    you once replied in it — an old, read alert thread is spent either way;
-  - otherwise the thread must have **no reply from you**: promotions, updates and
-    unplaceable items go right away, ACTIONABLE / PERSONAL wait out
-    `stale_notification_days`.
+| Method | What it does |
+| --- | --- |
+| `upsert_entity(handle, *, name, kind, role, aliases, vip, notes)` | Create or update a person or org. Handles are lower-cased. Blank text arguments keep the stored value. |
+| `get_entity(handle)` / `list_entities()` | Read entities. |
+| `seed_entities(vip_handles)` | Make sure each handle exists as a VIP person. |
+| `upsert_relation(subject, predicate, *, object_handle, object_text)` | Add an edge to another entity, or a literal fact. Repeats are ignored. |
+| `relations_for(handle)` | Every relation where the handle is the subject or the object. |
+| `sync_profile(profile)` | Load a profile dict (`self`, `people`) into the graph. |
+| `profile_context(header=...)` | Render the graph as a "who's who and your situation" text block. Empty string if the graph is empty. |
+| `observe_loop(key, *, status, title, who, source, thread_id, inbound_at, run_id)` | Record one observation of a loop and return the stored status. Applies the sticky-done rule. |
+| `snooze_loop(key, until)` | Snooze a loop until an ISO timestamp. |
+| `mark_done(phrase)` | Mark the best fuzzy match among open and waiting loops as done. Returns its title, or `None`. |
+| `get_loop(key)` / `open_loops()` | Read loops. `open_loops()` includes snoozed loops whose snooze time has passed. |
+| `load_profile(path)` | Module function: read a profile YAML file; `{}` if it is missing. |
 
-  Garvis never opens a thread that still has unread messages, so it can't mark one read
-  behind your back. Fresh one-time codes are always kept; expired ones are trashed even if
-  the model was unsure. Every delete result is checked, so a failed delete is logged as an
-  error, never as performed.
-- **Protected items never touched**, and **every deletion is logged** with sender,
-  subject, reason, and id.
+**Sticky-done rule.** `observe_loop` will not move a `done` loop (or a loop snoozed into the
+future) back to `open` or `waiting` unless the `inbound_at` you pass is newer than when the
+loop was settled.
+
+**Schema.** Three tables, `entities`, `relations` and `loops`, defined in `garvis/store.py`.
+Databases written by the older assistant also contain tables the library no longer uses
+(`runs`, `actions`, `seen`, `snippet_seen`). They are left alone and harmless.
+
+## How the software factory uses it
+
+The Hermes memory provider in the local-llm-software-factory (the `garvis` plugin that
+Hermes loads) does **not import this package**. It is implemented inside the factory, as
+`factory.memory.provider` and `factory.kb.server`, and it stores memories as files in a
+separate knowledge-base folder. The two share a name and the same idea (durable personal
+memory) but no code, so changing or installing this library does not affect the factory.
+If you want to use the graph and loop tracker from the factory, add `garvis` as a
+dependency and call `Store` from your own code.
+
+## Development
+
+```bash
+pip install -e ".[test,dev]"
+ruff check .
+mypy garvis
+pytest -q
+```
+
+CI runs the same checks on Python 3.12 and 3.13 with hash-pinned dependencies
+(`requirements-ci.txt`, regenerated with
+`uv pip compile requirements-ci.in --universal --generate-hashes -o requirements-ci.txt`),
+plus CodeQL, Semgrep and OpenSSF Scorecard.
+
+## Security
+
+See [SECURITY.md](SECURITY.md).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)
