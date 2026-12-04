@@ -1,5 +1,4 @@
-# --- Your config (copy from the .example files; never commit the real ones) ---
-config.yaml
+# --- Your profile (copy from the .example file; never commit the real one) ---
 config/profile.yaml
 
 # --- Secrets (defense in depth) ---
@@ -9,16 +8,15 @@ config/profile.yaml
 *.pem
 *.key
 
-# --- Personal runtime data ---
-digests/
+# --- Personal runtime data (the memory database holds personal details) ---
 state/
-logs/
+*.db
+*.sqlite3
 
 # --- Python build artifacts / environments / caches ---
 build/
 dist/
 .venv/
-.venv-voice/
 __pycache__/
 *.py[cod]
 *.egg-info/
