@@ -44,5 +44,10 @@ jobs:
         env:
           PYTHONPATH: .
 
+      - name: Coverage-guided fuzz smoke test (Atheris)
+        run: python tests/fuzz_atheris.py -atheris_runs=500
+        env:
+          PYTHONPATH: .
+
       - name: Audit dependencies (pip-audit)
         run: pip-audit
