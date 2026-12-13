@@ -31,6 +31,9 @@ jobs:
       - name: Install (hash-pinned)
         run: pip install --require-hashes -r requirements-ci.txt
 
+      - name: Install fuzzing dep (hash-pinned)
+        run: pip install --require-hashes -r requirements-fuzz.txt
+
       - name: Lint (ruff)
         run: ruff check .
 
